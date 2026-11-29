@@ -85,78 +85,53 @@ Tokio documentation about cancellation safety: [1](https://docs.rs/tokio/latest/
 
 Using `tokio::spawn(future).await` rather than `future.await` prevents propagation of both cancellation and panic.
 
-### Debugging cancellation
+### Logging cancellation
 
-Cancelling does not log by default. You can use a future wrapper to make it log if it cancels before completion. Example:
+Cancelling does not log by default. One way to make it log is to use [`DropGuard`](https://doc.rust-lang.org/std/mem/struct.DropGuard.html), and use `DropGuard::dismiss` in normal exit path:
 
 ```rust
-use std::backtrace::Backtrace;
-use std::time::Duration;
-
-use pin_project::pin_project;
-use std::future::Future;
-use std::pin::Pin;
-use std::task::{Context, Poll};
-
-/// A Future wrapper for debugging async cancellation.
-#[pin_project(PinnedDrop)]
-pub struct CancelDebug<F> {
-    #[pin]
-    inner: F,
-    completed: bool,
-    name: String,
-    created_at: Backtrace,
-}
-
-impl<F: Future> CancelDebug<F> {
-    pub fn new(name: impl Into<String>, inner: F) -> Self {
-        Self {
-            inner,
-            completed: false,
-            name: name.into(),
-            created_at: Backtrace::force_capture(),
-        }
-    }
-}
-
-impl<F: Future> Future for CancelDebug<F> {
-    type Output = F::Output;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = self.project();
-        match this.inner.poll(cx) {
-            Poll::Ready(v) => {
-                *this.completed = true;
-                Poll::Ready(v)
-            }
-            Poll::Pending => Poll::Pending,
-        }
-    }
-}
-
-#[pin_project::pinned_drop]
-impl<F> PinnedDrop for CancelDebug<F> {
-    fn drop(self: Pin<&mut Self>) {
-        if !self.completed {
-            let dropped_at = Backtrace::force_capture();
-            eprintln!(
-                "Future '{}' was cancelled!\nCreated at:\n{}\nDropped at:\n{}",
-                self.name, self.created_at, dropped_at
-            );
-        }
-    }
-}
-
 async fn some_work() {
+    let guard = DropGuard::new((), |()| println!("Early-cancelled!"));
+
     println!("Begin");
     tokio::time::sleep(Duration::from_secs(2)).await;
     println!("End");
+
+    DropGuard::dismiss(guard); // important, do this in normal exit path
 }
 
 #[tokio::main]
 async fn main() {
-    let f = CancelDebug::new("some work", some_work());
-    tokio::time::timeout(Duration::from_secs(1), f).await;
+    let _ = timeout(Duration::from_secs(1), some_work()).await;
+}
+```
+
+Note that if the function returns `Result` and uses `?`, the drop guard will also fire in non-cancel error case. Solution is to have a future wrapper to detect cancellation. Example:
+
+```rust
+fn maybe_error() -> anyhow::Result<()> {
+    if rand::random_bool(0.5) { Ok(()) } else { bail!("some error") }
+}
+
+async fn some_work() -> anyhow::Result<()> {
+    println!("Begin");
+    maybe_error()?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    println!("End");
+    Ok(())
+}
+
+// It's a wrapper of future to print log when cancellation happens.
+async fn log_on_cancel<F: Future + Send + Sync>(future: F) -> F::Output {
+    let guard = DropGuard::new((), |()| println!("Early-cancelled!"));
+    let r = future.await;
+    DropGuard::dismiss(guard); // only fire drop guard in cancel case, not in error case
+    r
+}
+
+#[tokio::main]
+async fn main() {
+    let _ = timeout(Duration::from_secs(1), log_on_cancel(some_work())).await;
 }
 ```
 
