@@ -23,6 +23,8 @@ The normal sleep `std::thread::sleep` and normal locking `std::sync::Mutex` will
 
 That issue is not limited to only locking and sleep. It also involves networking and all kinds of IOs. So Tokio provides its own set of IO functionalities, and you have to use them when using Tokio for max performance.
 
+Note that using blocking mutex in async function is ok if locking is brief (just used for protecting mutable data from data race). Blocking mutex is actually faster than async mutex for protecting data structure.
+
 Also, heavy computation work without `.await` point is also blocking. The async runtime cannot force-suspend the heavy computation if it doesn't cooperatively `.await`. 
 
 Tokio also supports an "escape hatch". The task spawned by [`spawn_blocking`](https://dtantsur.github.io/rust-openstack/tokio/task/fn.spawn_blocking.html) runs in another thread pool and won't block the normal scheduler thread. The code that does non-async blocking or heavy compute work should be run in `spawn_blocking`.
@@ -63,8 +65,6 @@ Two examples of cancellation issues: [Alan tries to cache requests, which doesn'
 
 See also: [Dealing with cancel safety in async Rust](https://rfd.shared.oxide.computer/rfd/400), [Cancelling async Rust](https://sunshowers.io/posts/cancelling-async-rust/)
 
-Doing cleanup in async code must use drop (can use [`DropGuard`](https://doc.rust-lang.org/std/mem/struct.DropGuard.html)). If cleanup is in normal control flow, then cleanup may not run if cancelled. The async drop is not yet stabilized so the cleanup has to be non-async.
-
 There is another kind of "cancel": doesn't drop the future but does not `poll` the future. This is also dangerous. Elaborated below.
 
 Related: [cancel_safe_futures](https://docs.rs/cancel-safe-futures/latest/cancel_safe_futures/) crate
@@ -84,6 +84,60 @@ The word "future" has very different meaning in Java. In Java, when obtaining a 
 Tokio documentation about cancellation safety: [1](https://docs.rs/tokio/latest/tokio/macro.select.html#cancellation-safety), [2](https://tokio.rs/tokio/tutorial/select#cancellation)
 
 Using `tokio::spawn(future).await` rather than `future.await` prevents propagation of both cancellation and panic.
+
+### How to ensure recovery runs
+
+It's often that, to do some operation, the invariant has to be temporarily violated, then in the end recover the invariant. Pseudocode:
+
+```rust
+async fn do_something(...) {
+    temporarily_break_invariant();
+    some_operation().await;
+    recover_invariant();
+}
+```
+
+When the future get cancelled during the `some_operation().await`, the code of recovering invariant is not run, then invariant will be kept broken.
+
+One way is to use [`DropGuard`](https://doc.rust-lang.org/std/mem/struct.DropGuard.html) to recover the invariant. Pseudocode:
+
+```rust
+async fn do_something(...) {
+    temporarily_break_invariant();
+    let _guard = DropGuard::new((), |()| {
+        recover_invariant();
+    });
+    some_operation().await;
+}
+```
+
+Then it will recover invariant under cancellation. And it also protects invariant in face of panic.
+
+Also, what if recovering the invariant is async? Currently Rust has unstable async drop feature, but it's not yet complete (can be bypassed in non-async environments).
+
+Another solution is to spawn a new task to prevent the propagation of cancellation. This method can work when recovery is async:
+
+```rust
+use futures::FutureExt; // for extension method `panic_unwind`
+
+/// Note: it's the caller's responsibility to ensure it's not cancelled!
+async fn do_something_inner(...) {
+    temporarily_break_invariant();
+    let _ = some_operation().catch_unwind().await;
+    recover_invariant().await; // recovery can be async
+}
+
+/// This can be cancelled. But the `do_something_inner` cannot be cancelled.
+async fn do_something(...) {
+    let _ = tokio::spawn(do_something_inner(...)).await;
+    ...
+}
+// error handling code omitted for brevity
+```
+
+Wrapping it into a new task prevents cancellation propagating from outside to inside. And don't call `JoinHandle::abort()` to the task handle. Then the future of `do_something_inner` cannot be cancelled. And the recover operation can be async. Also use [`futures::FutureExt::catch_unwind`](https://docs.rs/futures/latest/futures/future/trait.FutureExt.html#method.catch_unwind) to catch panic to ensure recovery still runs under panic.
+
+Also note that unwanted concurrency may also break the invariant, so the previous may need to be used with async lock.
 
 ### Logging cancellation
 
@@ -106,11 +160,24 @@ async fn main() {
 }
 ```
 
-Note that if the function returns `Result` and uses `?`, the drop guard will also fire in non-cancel error case. Solution is to have a future wrapper to detect cancellation. Example:
+Note that if the function returns `Result` and uses `?`, the drop guard will also fire in non-cancel error case. And drop guard also fires on panic unwind. Solution is to have a future wrapper to log on cancellation. Example:
 
 ```rust
-fn maybe_error() -> anyhow::Result<()> {
-    if rand::random_bool(0.5) { Ok(()) } else { bail!("some error") }
+// It's a wrapper of future to print log when cancellation happens.
+async fn log_on_cancel<F: Future>(future: F) -> F::Output {
+    let guard = DropGuard::new((), |()| {
+        if !thread::panicking() {
+            println!("Early-cancelled!")
+        }
+    });
+    let r = future.await;
+    DropGuard::dismiss(guard);
+    r
+}
+
+#[tokio::main]
+async fn main() {
+    let _ = timeout(Duration::from_secs(1), log_on_cancel(some_work())).await;
 }
 
 async fn some_work() -> anyhow::Result<()> {
@@ -121,19 +188,18 @@ async fn some_work() -> anyhow::Result<()> {
     Ok(())
 }
 
-// It's a wrapper of future to print log when cancellation happens.
-async fn log_on_cancel<F: Future + Send + Sync>(future: F) -> F::Output {
-    let guard = DropGuard::new((), |()| println!("Early-cancelled!"));
-    let r = future.await;
-    DropGuard::dismiss(guard); // only fire drop guard in cancel case, not in error case
-    r
-}
-
-#[tokio::main]
-async fn main() {
-    let _ = timeout(Duration::from_secs(1), log_on_cancel(some_work())).await;
+fn maybe_error() -> anyhow::Result<()> {
+    if rand::random_bool(0.5) { Ok(()) } else { bail!("some error") }
 }
 ```
+
+### Sending data into channel
+
+When cancellation is involved, it may not run the code of sending into channel, thus the data may be lost. It's recommended send data into channel early. If sending is too late, it may be cancelled before sending.
+
+Another trap is using bounded channel `sender.send(...)` within `select!`. The [doc](https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Sender.html#method.send) says to firstly `reserve` to get a `Permit` (empty slot in bounded channel), then send using the permit. It's not necessary in unbounded channel.
+
+Apart from sending into channel, other operations like filling cache should be done earlier, earlier than potential cancellation points. [Alan tries to cache requests, which doesn't always happen](https://rust-lang.github.io/wg-async/vision/submitted_stories/status_quo/alan_builds_a_cache.html)
 
 ### How cancellation interacts with io_uring
 
@@ -157,11 +223,11 @@ pub trait AsyncRead {
 }
 ```
 
-When the buffer is owned by caller, the buffer will be dropped when caller future cancels. Cancelling Rust future doesn't necessarily cancel io_uring operation, so the kernel may write into the freed buffer. This is not memory-safe. 
+When the buffer is owned by caller, the buffer will be dropped when caller future cancels. Cancelling Rust future doesn't necessarily immediately cancel the io_uring operation, so the kernel may write into the freed buffer. This is not memory-safe.
 
-One workaround is to allocate an extra internal buffer for io_uring, then copy that buffer to caller's buffer after IO completes, but this workaround costs performance. With io_uring, the `AsyncRead` cannot be used without performance cost.
+One workaround is to allocate an extra internal buffer for io_uring, then copy that buffer to caller's buffer after IO completes, but this workaround costs performance. 
 
-In [`monoio::io::AsyncReadRent`](https://docs.rs/monoio/0.2.4/monoio/io/trait.AsyncReadRent.html), the caller transfer ownership of buffer to it. When IO finishes, it transfers buffer ownership back:
+That workaround can be avoided when the io_uring operations owns the buffer. Example: In [`monoio::io::AsyncReadRent`](https://docs.rs/monoio/0.2.4/monoio/io/trait.AsyncReadRent.html), the caller transfer ownership of buffer to it. When IO finishes, it transfers buffer ownership back:
 
 ```rust
 pub trait AsyncReadRent {
@@ -173,21 +239,9 @@ pub trait AsyncReadRent {
 }
 ```
 
-Having to pass buffer ownership doesn't mean each small buffer have to be separately allocated. It can allocate a large buffer then split it into many small buffers that have separate ownerships, and use reference counting internally.
+Having to pass buffer ownership doesn't mean each small buffer have to separate heap allocations. There is [`BytesMut`](https://docs.rs/bytes/latest/bytes/struct.BytesMut.html) that splits a shared buffer internally to reduce allocator overhead.
 
 See also: [Notes on io-uring](https://without.boats/blog/io-uring/)
-
-### Holding mutex across await point
-
-Holding `std::sync::Mutex` across await point will not compile when using Tokio. Tokio require future to be `Send`, but `std::sync::MutexGuard` is not `Send`.
-
-In Tokio, `tokio::sync::Mutex` can be held across await point. And it doesn't block scheduler, unlike std mutex. But the future can be cancelled in await point when lock is being held. Then the invariants that the lock aim to protect may break, and there is no related logging by default.
-
-Note that using blocking mutex in async function is ok if locking is brief (just used for protecting mutable data from data race). Blocking mutex is actually faster than async mutex for protecting data structure.
-
-The `tokio::sync::Mutex` doesn't have poisoning mechanism. Poisoning mechanism cannot fix broken invariant, but it makes broken invariant more salient, helping debugging. The `cancel_safe_futures` provides [`RobustMutex`](https://docs.rs/cancel-safe-futures/latest/cancel_safe_futures/sync/struct.RobustMutex.html) which has poisoning mechanism.
-
-If you find out that you need to `.await` while borrowing data in mutex, it's recommended to firstly consider whether the `.await` point can be moved out of locking scope, before changing mutex to async mutex. Using async mutex carelessly may cause unnecessary waiting or deadlock.
 
 ### Cancellation race conditions
 
@@ -205,7 +259,7 @@ It's also dangerous. It may cause deadlock or weird delaying.
 
 In `tokio::select!` you can pass ownership of a future, but you can also pass a future borrow. When a future borrow is passed, the future could become un-`poll`-ed future. When the un-`poll`-ed future holds lock it will deadlock. This is called [futurelock](https://rfd.shared.oxide.computer/rfd/0609).
 
-Here is a simpler example of futurelock:
+Here is an example of futurelock:
 
 ```rust
 use std::sync::Arc;
@@ -276,8 +330,6 @@ Note that `tokio::select!` can run the futures of all branches concurrently, but
 
 In that example, the un-`poll`-ed future (`xxx_future`) holds lock. Its held lock will only release in two cases: 1. the future is polled and progresses, 2. the future is dropped. But that future is not `poll`-ed and also not dropped, thus lock cannot release.
 
-Using `select!` correctly is not easy. For timeouts, it's recommended to just use  `tokio::timeout` (if you don't want cancellation, wrap inner future within `tokio::spawn`).
-
 ### Buffered stream issue
 
 When using buffered stream, some futures in buffer may be temporarily un-`poll`-ed. This can cause weird delaying or deadlock.
@@ -288,6 +340,14 @@ See also:
 - [`for await` and the battle of buffered streams](https://tmandry.gitlab.io/blog/posts/for-await-buffered-streams/)
 - [poll_progress](https://without.boats/blog/poll-progress/)
 - [Never snooze a future](https://jacko.io/snooze.html)
+
+## `select!` alternatives
+
+As previously mentioned, `select!` involves risk of cancellation safety and futurelock. Using `select!` correctly is not easy.
+
+One use case of `select!` is timeout. For timeout, `tokio::time::timeout` is a simpler alternative. It still has cancellation but it avoids futurelock.
+
+Another use case of `select!` is to merge two data streams. For this case, just [`merge`](https://docs.rs/tokio-stream/latest/tokio_stream/trait.StreamExt.html#method.merge) is more straightforward than using `select!`. If using stream is awkward (source is not stream, hard to adapt), then just launch two async tasks, respectively take data from two sources and produce to same channel. In some places it's called "fan-in".
 
 ## Stack overflow caused by large future
 
@@ -349,23 +409,17 @@ Testing port: 4 ThreadId(1)
 ...
 ```
 
-## Mixing multiple async runtimes is hard
-
-Using multiple async runtimes together is possible but is hard and error-prone. And there are many async-runtime-specific types. So async runtime naturally has exclusion. That's why Tokio has monopoly.
-
-In Golang you can only use one official goroutine scheduler. In Rust, although Tokio has monopoly, you have choices of using other async runtimes, including thread-per-core async runtimes:
-
 ## Thread-per-core async runtimes
 
 Tokio uses work stealing. One async task submitted in one thread can run in another thread, so `tokio::spawn` requires future to be `Send`. There are thread-per-core async runtimes (e.g. [monoio](https://github.com/bytedance/monoio), [glommio](https://github.com/DataDog/glommio), [compio](https://github.com/compio-rs/compio)). Thread-per-core async runtimes don't require `Send`. 
 
-Thread-per-core runtimes often relies on the kernel to distribute work between threads evenly. Linux has a mechanism of distributing networking work by hash of local ip+local port+remote ip+remote port, [see also](https://lwn.net/Articles/542629/). If there are many different clients and all requests are processed quickly, then work can be distributed to threads evenly, and thread-per-core can be more efficient than work stealing. But if a small amount of remote ip+remote port combinations have request that requires fat-tailed large processing work, then work distribution will not be even and thread-per-core will be not efficient. Work stealing is more adaptive in that fail-tail workloads.
+Thread-per-core runtimes often relies on the kernel to distribute work between threads evenly. Linux has a mechanism of distributing networking work by hash of local ip+local port+remote ip+remote port, [see also](https://lwn.net/Articles/542629/). If there are many different clients and all requests are processed quickly, then work can be distributed to threads evenly, and thread-per-core can be more efficient than work stealing. But if there are many long-running tasks correspond to same remote ip and remote port, it may be inefficient because tasks cannot run in parallel. But it can be workarounded by explicitly use channels to send subtasks to other threads.
 
 ## Unbound concurrency use up resources
 
 This trap is not Rust-specific. When using thread pool, it often has thread count limit, which limits concurrency. But in async, there is no concurrency limit by default. This is good for high-performance web server. But too high concurrency can cause OOM.
 
-Solution is to add a concurrency limit. For web server, requests above limit should directly return failure, then the async task finishes and stop occupying memory. For graph-traversing programs like scraper, it should use things like semapphore to limit concurrency. 
+Solution is to add a concurrency limit. For web server, requests above limit should directly return failure, then the async task quickly finishes and stop occupying memory. For graph-traversing programs like scraper, it should use things like semapphore to limit concurrency. 
 
 Related: in Golang, too high concurrency in logging can also cause OOM:
 
@@ -380,6 +434,50 @@ Related: in Golang, too high concurrency in logging can also cause OOM:
 Normally goroutine scheduler thread count matches CPU core count. However the previously mentioned issue of blocking scheduler thread also applies in goroutine. Go runtime solves this issue by scanning periodically and spawn new OS thread if necessacy. In that extreme case, it spawns too many OS threads. An OS thread uses much more memory than a goroutine. Goroutine scheduler's OS thread count limit is 10000 by defaul ([see also](https://pkg.go.dev/runtime/debug#SetMaxThreads)). (Too many OS threads is not the sole reason of OOM, but it exacerbates the problem.)
 
 In Tokio, the async file IOs internally use `spawn_blocking` (it doesn't use truly async system API to read/write file). Tokio's thread pool backing `spawn_blocking` limits 512 OS threads by default ([see also](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html#method.max_blocking_threads)). This reduces memory usage caused by OS thread, but async tasks still use memory. To avoid OOM, there should be a rate limiter or similar things.
+
+### Wrong way to use bounded channel
+
+It's commonly told that "bounded channel gives back pressure, so it avoids OOM". But it's only half of the story. If handling new requests just produce the bounded channel, it will still **accumulate pending async tasks that occupies memory**. It will still have OOM risk.
+
+The OOM-proof way is to immediately fail request when channel buffer is full. Or if propagating the error is hard, still use normal `sender.send().await`, but add a semaphore on outside, and immediately fail request when concurrent request count reaches limit. When request fails, the async task will quickly finish and free its memory.
+
+(Side note: the [`ConcurrencyLimitLayer`](https://docs.rs/tower/latest/tower/limit/concurrency/struct.ConcurrencyLimitLayer.html) applies limit by making new requests wait, rather than failing new requests, so it can reduce OOM risk but is not fully OOM-proof.)
+
+There are cases where failing request is unacceptable. Then you need to redesign the blocking Restful API to split it to two: one submits task, and one gets result. Then use on-disk message queues like Kafka.
+
+## Async lock is not always correct
+
+In Tokio, the std mutex cannot be held across await point (because std mutex guard is not `Send`). Then one tendency is to replace the std mutex with async lock, because async lock can be held across await point. 
+
+However, carelessly using async lock may cause unnecessary waiting or deadlock. There is an alternative to holding mutex across await point: locking twice, one before await, one after await.
+
+Original (pseudocode):
+
+```rust
+let guard = lock.lock().unwrap();
+use_data_in_lock_1(guard.deref());
+fetch_some_data().await;
+use_data_in_lock_2(guard.deref()); // Error, cannot hold lock across await point
+```
+
+Replacing the lock may cause unnecessary waiting. Another place acquiring the lock needs to wait for `fetch_some_data`, which may be totallyn unnecessary. One solution is to replace it with two places of locking:
+
+```rust
+{
+    let guard = lock.lock().unwrap();
+    use_data_in_lock_1(guard.deref());
+}
+
+fetch_some_data().await;
+
+{
+    let guard = lock.lock().unwrap();
+    re_check_invariants()?;
+    use_data_in_lock_2(guard.deref());
+}
+```
+
+It's less convenient because in the second time of locking, you need to check whether the related data is still the same as when locking at first time (the data may change between the two locking). The upside is that the lock is not held when running `fetch_some_data` so it can avoid some unnecessary waiting.
 
 ## See also
 

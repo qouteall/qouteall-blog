@@ -257,6 +257,7 @@ tags:
 - `sync.Mutex` should be passed by pointer not value. Same applies to `sync.WaitGroup` `sync.Cond` `net.Conn` etc. But slices, maps and channels can be passed by value.
 - When using `go func() {...}`, should carefully avoid capturing outside `err` variable. Capturing outside `err` will cause data race. [See also](https://www.uber.com/us/en/blog/data-race-patterns-in-go/)
 - If channel consumer exits, producing to channel will hang, causing goroutine leak. (Golang channels are unbuffered by default. If consumer exits producer will hang. Even if buffered, producer still hangs when buffer is full.) Debug using [Goroutine leak profiler](https://go.dev/blog/goroutine-leak-profiles).
+  - Similarily, if producer early exits without telling consumer (e.g. close channel), and channel unbuffered or buffer is full, the consumer goroutine may leak.
 - V1 JSON deserialization field matching is case-insensitive. The [v2 JSON API](https://go.dev/blog/jsonv2) is different.
 
 
@@ -357,6 +358,7 @@ tags:
 - [Rust async traps](../2026/Rust%20async%20traps). Summarize:
   - Don't block scheduler thread. Don't use std mutex or any blocking IO in async code, unless it only blocks for very short time.
   - Async code can exit at any await point. Async cleanup should rely on drop (e.g. use [`DropGuard`](https://doc.rust-lang.org/std/mem/struct.DropGuard.html)). Spawning prevents cancellation propagation.
+- Lock poisoning may cause outage, [see also](https://lucumr.pocoo.org/2026/11/25/poisoning/). It's recommended to make all important data invariant be protected by database transaction, use `DropGuard` to do cleanup, then use non-poision lock (e.g. [parking_lot](https://docs.rs/parking_lot/latest/parking_lot/)'s).
 
 ## SQL Databases
 
@@ -424,7 +426,7 @@ tags:
   - Non-reentrant means if one thread lock twice, it will deadlock. Rust `Mutex` and Golang `sync.Mutex` are not reentrant.
 - [False sharing](https://en.wikipedia.org/wiki/False_sharing) of the same cache line costs performance.
 - [Memory order](https://en.wikipedia.org/wiki/Memory_ordering). (If you already use locks, channels, or other existing lock-free data structures, no need to care much about memory order. Memory order matters when building lock-free data structure or raw synchronization etc.)
-- The meaning of `volatile` is different across languages. In Java it has sequential-consistent ordering, in C# it has release-acquire ordering, but in C/C++ it establishes no memory ordering, only preventing some compiler optimizations.
+- The meaning of `volatile` is different across languages. In Java it has sequential-consistent ordering, in C# it has release-acquire ordering, but in C/C++ it establishes no memory ordering, and doesn't prevent data race UB, just prevents some compiler optimizations.
 
 [^pg_write_skew]: It can be solved in serializable level. Without serializable level, it can also be solved by special constraints in schema. For conditional uniqueness constraint, use partial unique index. For range uniqueness constraint, use range type and exclude constraint. For uniqueness across two tables, insert redundant data into another table with unique constraint. (Related: in MySQL repeatable read level, `select ... for update` will do gap lock on index which can prevent write skew, but gap lock may cause deadlock.)
 
@@ -576,7 +578,7 @@ Indirectly use different versions of the same package (diamond dependency issue)
 - About submodules:
   - A submodule's core is a gitlink, the gitlink stores a commit hash. (gitlink is not file, but it can be changed and the change can be commited like file. Checking out another commit within submodule repo is similar to "editing gitlink".)
   - Cloning by default doesn't clone submodules. The submodules will appear as empty folder, but the gitlink is valid.
-  - After switching branch (or merging upstream), the commited gitlink can change, but the local gitlink doesn't auto update by default (submodule is similar independent git repo). Then there is "fake change" of submodule gitlink. Don't accidentally commit the fake changes. Use `git submodule update --init --recursive` to update submodules.
+  - After switching branch (or merging upstream), the commited gitlink can change, but the local gitlink doesn't auto update by default (submodule is similar to independent git repo). Then there is "fake change" of submodule gitlink. Don't accidentally commit the fake changes. Use `git submodule update --init --recursive` to update submodules.
   - You can make the submodule gitlink point to your private commit, then push parent repo. Other developers then cannot update the submodule, because content pointed by gitlink is not on server.
   - After changing `.gitmodules` config file, the submodules don't auto update by default.
   - Inconsistency between `.gitmodules` config file and submodule git repo config.
@@ -637,6 +639,7 @@ Indirectly use different versions of the same package (diamond dependency issue)
 - In Windows the default stack size of main thread is 1MB, but in Linux and macOS it's often 8MB. It's easier to stack overflow in Windows by default.
 - Windows limits path length to be 260 WTF-16 code units by default.
 - [Windows file short name](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#short-vs-long-names). For example, `C:\PROGRA~1` can refer to `C:\Program Files`.
+- The filesystem operations are often slower than Linux/macOS, especially when antimalware is involved.
 
 ## Other
 

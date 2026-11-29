@@ -491,7 +491,7 @@ Rice's theorem tells that it's impossible to reliably tell whether program will 
 
 Also, in JavaScript, a closure keeps the whole "enviornment" alive. A closure can keep alive the things that it doesn't capture. This creates more chances of memory leak than other GC languages:
 
-### JS memory leak due to closure capturing more than necessary
+#### JS memory leak due to closure capturing more than necessary
 
 In JS, the closure captures the whole environment, not just the used variables. For this example:
 
