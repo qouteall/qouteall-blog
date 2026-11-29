@@ -46,11 +46,11 @@ Cancellation is not the only implicit exit mechanism. Panic is another implicit 
 
 However, **exceptions and panics are often logged, but future cancel is often not logged**. Although panic is implicit code control flow, it's often explicit in logs. It's easy to debug because it's visible in log. But a future cancel by default logs nothing. Debugging future cancel issue is much harder than debugging panics.
 
-| Exception and panic                                | Rust future cancellation                                               |
-| -------------------------------------------------- | ---------------------------------------------------------------------- |
-| Implicit control flow of exiting function.         | Implicit control flow of exiting async code.                           |
-| Often logged. Easy to notice.                      | Not logged by default. Hard to notice.                                 |
-| Propagates from inside to outside. Can be catched. | Propagates from outside to inside. Can be "catched" by `tokio::spawn`. |
+| Exception and panic                               | Rust future cancellation                                              |
+| ------------------------------------------------- | --------------------------------------------------------------------- |
+| Implicit control flow of exiting function.        | Implicit control flow of exiting async code.                          |
+| Often logged. Easy to notice.                     | Not logged by default. Hard to notice.                                |
+| Propagates from inside to outside. Can be caught. | Propagates from outside to inside. Can be "caught" by `tokio::spawn`. |
 
 The cancellation "catch": normally when the parent future cancels, the inner futures are also cancelled. It propagates from outside to inside. The `tokio::spawn` can stop that propagation. Although `JoinHandle` is `Future`, dropping it won't cancel the spawned task. So if you want to avoid cancellation, wrap it in `tokio::spawn` (and don't call `JoinHandle::abort`).
 
@@ -63,7 +63,7 @@ Two examples of cancellation issues: [Alan tries to cache requests, which doesn'
 
 See also: [Dealing with cancel safety in async Rust](https://rfd.shared.oxide.computer/rfd/400), [Cancelling async Rust](https://sunshowers.io/posts/cancelling-async-rust/)
 
-Doing cleanup in async code must use drop (can use `scopeguard` crate). If cleanup is in normal control flow, then cleanup may not run if cancelled. The async drop is not yet stabilized so the cleanup has to be non-async.
+Doing cleanup in async code must use drop (can use [`DropGuard`](https://doc.rust-lang.org/std/mem/struct.DropGuard.html)). If cleanup is in normal control flow, then cleanup may not run if cancelled. The async drop is not yet stabilized so the cleanup has to be non-async.
 
 There is another kind of "cancel": doesn't drop the future but does not `poll` the future. This is also dangerous. Elaborated below.
 

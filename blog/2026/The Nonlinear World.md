@@ -663,6 +663,8 @@ Experiences may be obsolete or even harmful after a paradigm shift. Ideas, metho
 
   Question the constraints of the optimization. Some constraints are caused by historical reasons and is unnecessary now. There are also cases where a constraint leads to innovation.
 
+  Sometimes there is a "dead end". But when the constraint changes, a previous "dead end" may become a viable path.
+
 - Right decision can fail and bad decision can succeed due to randomness. Results may be misleading.
 
 - [Theory of the second best](https://en.wikipedia.org/wiki/Theory_of_the_second_best). If something is imperfect, adding more imperfection may be better overall.
@@ -802,7 +804,7 @@ Reinforcement learning requires a mechanism to tell which behavior/result is goo
 
 However, the reward value is a proxy to the actual objective that human wants AI to do. Just like Goodhart's law, the measured number is a proxy of actual objective. AI can use the easiest way to achieve high reward, without doing what human actually want AI to do. This is reward hacking.
 
-It's fundamental that it can only be alleviated but cannot be fully prevented. Also, scaling may make the problem worse (smarter AI is more smart in reward hacking). Reward hacking may be a core reason that AI cannot replace some human jobs.
+We can supervise the model and catch reward hacking. The obvious reward hacking can be caught. But the implicit nuanced reward hacking is not easy to catch. One symptom of implicit reward hacking is that AI becomes overly defensive and conservative instead of focus on doing real work.
 
 ## Short-termism and long-termism
 

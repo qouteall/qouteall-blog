@@ -224,6 +224,8 @@ In a complex world, **one event can have two contradicting interpretations**. Fo
   - Bearish: the large company is trapped in mismanagement. It cannot compete with the startup despite having more resources.
   - Bullish: the startup's business will synergize with the large company's. It's a strategic move.
 
+It's often that the **short-term factor contradicts with long-term factor**. So it's always easy to find plausible reasons to back a prediction.
+
 People make execuses about their prediction failure, such as:
 
 - See their prediction as "almost" correct. Distort the memory and change the past prediction.
@@ -979,12 +981,11 @@ There are many ways to frame one fact. For example, one from positive aspect, on
 
 The wording of a thing can affect how people perceive it. Examples:
 
-- "Gun control" / "Gun safety"
 - "Government subsidy" / "Using taxpayer money"
 - "Risk measurement" / "Risk forecast"
 - "Necessary trade-off" / "Sacrifice"
-- "Flood of refugees" / "Exodus"
 - "Be rejected" / "Dodged a bullet"
+- "Overcapacity" / "Insufficient demand"
 
 The content creator could emphasize one aspect and downplay another aspect, and use different wording or art style to convey different opinions. The people reading the information could be easily influenced by the framing subconsciously.
 
@@ -1305,7 +1306,7 @@ Price grow often depends on "delta" of believers, instead of the existing believ
 
 Measuring people's belief by observing the people around you is inaccurate, because the people near you don't necessarily represent all people (representative bias).
 
-Herd mentality is in some sense a kind of trend following strategy. If the trend is some new good technology then following is good regardless of early or late. However, for speculative financial assets, the price grow depends on new people and money entering, so most people will start following too late and cannot profit from it.
+Herd mentality is in some sense a kind of trend following strategy. If the trend is some new good technology then following is good regardless of early or late. However, for speculative financial assets, the price grow depends on new people and money entering, so most people will start following too late. Many people will "coincidentally" buy at high point and sell at low point, but it's the natural outcome, not random coincidence.
 
 One similar effect, **in-group bias**: Favoring investments or opinions from people within one's own group or those who share similar characteristics.
 

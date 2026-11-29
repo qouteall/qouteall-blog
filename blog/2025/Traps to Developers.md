@@ -266,6 +266,7 @@ tags:
 - If a function accepts `std::string&`, and literal string (e.g. `"x"`) is passed as argument, the `std::string` object will be short-lived.
 - Directly pass-by-value can do implicit copy that hurts performance.
   - There is [copy elision](https://en.cppreference.com/cpp/language/copy_elision) that helps in many cases. But copy elision doesn't work when passing local variable (even it's the last use of local variable). For example, if function `g` accepts arg by value, then `g(f())` can have copy elision, but `auto x = f(); g(x);` cannot elide copy to g's argument. It's recommended to make functions accept object by reference not value.
+  - `for (auto x: vec) { ... }` will copy each element in vec. It's recommended to use `for (auto& x: vec)`.
 - [Iterator invalidation](https://learnmoderncpp.com/2024/09/04/understanding-iterator-invalidation/). Modifying a container when looping on it.
 - `std::remove` doesn't remove but just rearrange elements. `erase` actually removes.
 - Destructing a deep tree structure can stack overflow. Solution is to replace recursion with loop in destructor.
@@ -355,7 +356,7 @@ tags:
 
 - [Rust async traps](../2026/Rust%20async%20traps). Summarize:
   - Don't block scheduler thread. Don't use std mutex or any blocking IO in async code, unless it only blocks for very short time.
-  - Async code can exit at any await point. Async cleanup should use drop (e.g. [scopeguard](https://docs.rs/scopeguard/latest/scopeguard/)). Spawning prevents cancellation propagation.
+  - Async code can exit at any await point. Async cleanup should rely on drop (e.g. use [`DropGuard`](https://doc.rust-lang.org/std/mem/struct.DropGuard.html)). Spawning prevents cancellation propagation.
 
 ## SQL Databases
 
