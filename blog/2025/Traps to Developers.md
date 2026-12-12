@@ -7,7 +7,7 @@ tags:
 
 <!-- truncate -->
 
-
+A summarization of some traps to developers. The purpose of this article is mainly "know this trap exists".
 
 ## HTML and CSS
 
@@ -141,9 +141,9 @@ tags:
   - `"` and `“` `”`. Microsoft Word and Google Doc auto-replace former to latter.
   - – (en dash) and - (minus-hyphen). Google Doc auto-replace -- to en dash.
   - ......
-- Normalization. For example é can be U+00E9 (one code point) or U+0065 U+0301 (two code points). String comparision works on binary data and don't consider normalization.
+- Normalization. For example é can be U+00E9 (one scalar value) or U+0065 U+0301 (two scalar values). String comparision works on binary data and don't consider normalization.
 - [Zero-width characters](https://ptiglobal.com/the-beauty-of-unicode-zero-width-characters/), [Invisible characters](https://invisible-characters.com/)
-  - For example, there are many spaces: Normal space U+0020, no-break space U+00A0, em space U+2003, etc. The normal space and no-break space looks the same.
+  - For example, there are many spaces: Normal space U+0020, no-break space U+00A0, em space U+2003, etc. The normal space and no-break space looks the same except in line end.
 - Line break. Windows often use CRLF `\r\n` for line break. Linux and macOS often use LF `\n` for line break.
 - U+0000 is a valid code point. C++ `std::string` and Rust `str` can hold it. But C libraries often treat it as string terminator. [Null byte injection](https://cwe.mitre.org/data/definitions/158.html).
 - Locale ([elaborated below](#locale)).
@@ -154,7 +154,7 @@ tags:
 
 ## Floating point
 
-- NaN. Floating point NaN is not equal to any number including itself. NaN == NaN is always false (even if the bits are same). NaN != NaN is always true. Computing on NaN usually gives NaN (it can "contaminate" computation). NaN corresponds to many different binary values.
+- NaN. Floating point NaN is not equal to any number including itself. NaN == NaN is always false (even if the bits are same). NaN != NaN is always true. Computing on NaN usually gives NaN (it can "contaminate" computation)[^nan_not_contaminate]. NaN corresponds to many different binary values.
 - There are +Infinity and -Infinity. They are not NaN.
 - There is a negative zero -0.0 which is different to normal zero. The negative zero equals zero when using floating point comparision. Normal zero is treated as "positive zero". The two zeros behave differently in some computations (e.g. `1.0 / 0.0 == Inf`, `1.0 / -0.0 == -Inf`, `log(0.0) == -Inf`, `log(-0.0)` is NaN)
 - JSON standard doesn't allow NaN or Infinity:
@@ -178,6 +178,8 @@ tags:
   - ......
 - Floating point precision is low for values with very large absolute value or values very close to zero. It's recommended to avoid temporary result to have very large absolute value or be very close-to-zero.
 - Iteration can cause error accumulation. For example, if something need to rotate 1 degree every frame, don't cache the matrix and multiply 1-degree rotation matrix every frame. Compute angle based on time then re-calculate rotation matrix from angle.
+
+[^nan_not_contaminate]: There is an edge case where NaN is used in computation but result is not Nan: `pow(NaN, 0.0)` gives 1.0.
 
 [^safe_int_timestamp]: Putting millisecond timestamp integer in JSON fine, as millisecond timestamp exceeds limit in year 287396. But nanosecond timestamp suffers from that issue.
 
@@ -307,7 +309,7 @@ tags:
 - In signal handler, don't do any IO or locking, don't `printf` or `malloc`.
 - Implicit conversion between signed and unsigned. If `a` is signed -1, `b` is unsigned 0, then `a > b` is true, because it auto-converts `a` into unsigned integer.
   - Note that `char` may be signed or unsigned, depending on platform. It's recommended to always use `signed char` or `unsigned char`, not `char`. [Apple ARM `char` is signed](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms#Handle-data-types-and-data-alignment-properly), [gcc `char` is unsigned in Android, but signed in other platforms](https://stackoverflow.com/questions/2054939/is-char-signed-or-unsigned-by-default).
-  - Multiplying `unsigned short` involves implicitly converting to `signed int` (32-bit) before multiplication. So for `unsigned short x = 65535;`, `x * x` will still tigger undedefined behavior, despite unsigned integer overflow is not undefined behavior. Safe way is `((unsigned int) x) * x`.
+  - Unsigned overflow is not undefined behavior, but `unsigned short` (16-bit) may implicitly convert to `signed int` (32-bit). Given `unsigned short x = 65535;`, `x * x` will still tigger undedefined behavior. Safe way is `((unsigned int) x) * x`.
 - In Windows 64-bit platform, `long` is 32-bit, and `long long` is 64-bit. In other 64-bit platforms, `long` and `long long` are 64-bit.
 - Floating point number can implicitly convert to integer.
 - The constructor that takes only one argument enables implicit conversion, except when that constructor is `explicit`.
@@ -423,10 +425,13 @@ tags:
   - SQL allows a transaction that hold read lock to upgrade to write lock. This mechanism is prone to deadlock.
 - Reentrant lock:
   - Reentrant means one thread can lock twice (and unlock twice) without deadlocking. Java `synchronized` and C# `lock` are reentrant.
-  - Non-reentrant means if one thread lock twice, it will deadlock. Rust `Mutex` and Golang `sync.Mutex` are not reentrant.
+  - Non-reentrant means if one thread lock twice, it will deadlock. Rust `Mutex` and Golang `sync.Mutex` are not reentrant. Note that it also applies to read-write lock's read locking.
 - [False sharing](https://en.wikipedia.org/wiki/False_sharing) of the same cache line costs performance.
-- [Memory order](https://en.wikipedia.org/wiki/Memory_ordering). (If you already use locks, channels, or other existing lock-free data structures, no need to care much about memory order. Memory order matters when building lock-free data structure or raw synchronization etc.)
+- [Memory order](https://en.wikipedia.org/wiki/Memory_ordering). [^memory_order]
+  - Release-acquire ordering only have synchronization effect when the acqurire load gets new value (loading old value does not mean it happens-before the store of new value).
 - The meaning of `volatile` is different across languages. In Java it has sequential-consistent ordering, in C# it has release-acquire ordering, but in C/C++ it establishes no memory ordering, and doesn't prevent data race UB, just prevents some compiler optimizations.
+
+[^memory_order]: Knowing memory order is only required for building new lock-free data structure, or some raw synchronization. It's recommended to use existing tools (locks, channels, existing lock-free maps) if applicable.
 
 [^pg_write_skew]: It can be solved in serializable level. Without serializable level, it can also be solved by special constraints in schema. For conditional uniqueness constraint, use partial unique index. For range uniqueness constraint, use range type and exclude constraint. For uniqueness across two tables, insert redundant data into another table with unique constraint. (Related: in MySQL repeatable read level, `select ... for update` will do gap lock on index which can prevent write skew, but gap lock may cause deadlock.)
 
@@ -526,6 +531,8 @@ Indirectly use different versions of the same package (diamond dependency issue)
 - About logging:
   - Having false error logging in normal state. When investigating, the "normal" error log will be misleading.
   - Log spam cause old useful logs to be deleted due to log rolling size limit.
+- Retrying without jitter(random delay) cause failure again.
+- Initialization failed but exception caught, then it keeps being broken without restarting. Initialization failure should either be retriable within-process or cause process abort.
 
 [^kafka_initial_offset]: In Kafka, a new consumer's offset initializes on first poll **asynchronously**. One workaround is to use `auto.offset.reset=earliest`, then add version check to avoid useless updates when consuming old messages. Another workaround is to synchnnously get end offsets (watermark offsets) then manually seek to the offset, then initialize the in-memory state. Another workaround is to just use periodic polling for update, and kafka message just triggers extra immeidate polling.
 
@@ -566,7 +573,7 @@ Indirectly use different versions of the same package (diamond dependency issue)
 - After commiting files, adding these files into `.gitignore` won't automatically exclude them from git. To exclude them, delete them.
   - You can also use `git rm --cached` to exclude them without deleting locally. However, after excluding and pushing, when another coworker pulls, these files will be deleted (not just excluded).
 - Reverting a merge doesn't fully cancel the side effect of the merge. If you merge B to A and then revert, then merging B to A again has no effect. One solution is to revert the revert of merge.
-  - A cleaner way to cancel a merge, instead of reverting merge, is to 1. backup the branch, 2. hard reset to commit before merge, 3. cherry pick commits after merge, 4. force push.
+  - If you can force push, you can cleanup it: 1. backup the branch, 2. hard reset to commit before merge, 3. cherry pick commits after merge, 4. force push.
 - The `git merge upstream main` is often a mistake but may happen to work (it merges both `upstream/HEAD` and local `main` into current branch). The correct one is `git merge upstream/main`. 
 - In GitHub, if you accidentally commited secret (e.g. API key) and pushed to public, even if you override it using force push, GitHub will still keep that secret public. [See also](https://trufflesecurity.com/blog/guest-post-how-i-scanned-all-of-github-s-oops-commits-for-leaked-secrets), [Example activity tab](https://github.com/SharonBrizinov/test-oops-commit/compare/e6533c7bd729957b2eb31e88065c5158d1317c5e...9eedfa00983b7269a75d76ec5e008565c2eff2ef)
 - In GitHub, if there is a private repo A and you forked it as B (also private), then when A becomes public, the private repo B's content is also publicly accessible, even after deleting B. [See also](https://trufflesecurity.com/blog/anyone-can-access-deleted-and-private-repo-data-github).
@@ -609,6 +616,7 @@ Indirectly use different versions of the same package (diamond dependency issue)
 - Many TCP connetions in TIME_WAIT state can use up ephemeral port space, then new TCP connection cannot start. See also: [Bluesky incident](https://pckt.blog/b/jcalabro/april-2026-outage-post-mortem-219ebg2), [Thoughts on the Bluesky public incident write-up](https://surfingcomplexity.blog/2026/04/12/thoughts-on-the-bluesky-public-incident-write-up/)
 - Domain name trailing dot. `example.com` and `example.com.` refers the the same domain name in most cases.
 - URL-encoding multi-representation. For example, `/%61dmin/` is equivalent to `/admin/`. Checking URL prefix using `url.pathname.startsWith("/admin/")` is unsafe.
+- Related: [Falsehoods programmers believe about networks](https://blog.erratasec.com/2012/06/falsehoods-programmers-believe-about.html)
 
 [^keepalive]: Note that [HTTP/1.0 Keep-Alive](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Keep-Alive) is different to TCP keepalive.
 

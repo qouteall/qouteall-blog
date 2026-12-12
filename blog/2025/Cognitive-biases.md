@@ -383,6 +383,7 @@ People often try hard to show they are smart. But pretending to be stupid (being
 - Letting others teach you can increase their favorability to you.
 - Decrease others' expectation on you. They will be more surprised when you deliver good results.
 - Reduce unnecessary competition.
+- The more non-trivial things you do, the more mistakes you will make. Tendency of avoiding looking stupid also hurts agency.
 
 
 ### Sunk cost fallacy

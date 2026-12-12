@@ -721,7 +721,7 @@ Other kinds of arenas:
 - [generational_box](https://docs.rs/generational-box/0.7.0/generational_box/)
 - [bevy_ecs](https://docs.rs/bevy_ecs/latest/bevy_ecs/)
 
-[^append_only_map]: [once_map](https://docs.rs/once_map/latest/once_map/index.html) is a "hash map equivalent of append_only_vec". once_map internally is normal hashmap(s) within lock (or `RefCell`). The once_map internally uses normal hash map that can move elements, so it requires value type to be [`StableDeref`](https://docs.rs/stable_deref_trait/1.2.1/stable_deref_trait/trait.StableDeref.html) to have stable pointee address. The `Box`, `String`, `Rc` etc. are `StableDeref`. Also, all concurrent maps (e.g. [papaya](https://docs.rs/papaya/latest/papaya/)) allow inserting using immutable borrow of container.
+[^append_only_map]: [once_map](https://docs.rs/once_map/latest/once_map/index.html) is a "hash map equivalent of append_only_vec". once_map internally is normal hashmap(s) within lock (or `RefCell`). The once_map internally uses normal hash map that can move elements, so it requires value type to be [`StableDeref`](https://docs.rs/stable_deref_trait/1.2.1/stable_deref_trait/trait.StableDeref.html) to have stable pointee address. The `Box`, `String`, `Rc` etc. are `StableDeref`. One similar one is [elsa](https://docs.rs/elsa/1.11.2/elsa/index.html). Also, all concurrent maps (e.g. [papaya](https://docs.rs/papaya/latest/papaya/)) allow inserting using immutable borrow of container.
 
 For arenas like `Slab` and `AppendOnlyVec`, the handle is integer `usize`. It's recommended to create wrapper types to `usize` for storing handle. It adds semantic information to types and reduces chance of cross-type misuse.
 
@@ -737,6 +737,8 @@ Using simple array-based arena enables other optimizations: the map whose key is
 There is no need to put one object's data into one struct. One object's data can be separated into many arenas. This is one idea behind ECS (entity component system). The separation can also enable free composition that's not allowed by OOP inheritance.
 
 For tree structure, if the tree is managed by pointer, then dropping a deep tree will cause stack overflow. Using arena to hold the tree can avoid the dropping stackoverflow.
+
+[A table of different kinds of arenas](https://donsz.nl/blog/arenas).
 
 #### About linked list
 

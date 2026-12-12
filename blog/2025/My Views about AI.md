@@ -635,6 +635,8 @@ The famous "paperclip maximizer" fiction is an example of AI following instructi
 
 There is a tradeoff. If AI never pushes back, then it cannot correct wrong decisions. But if AI pushes back too often, then AI is less usable.
 
+Sometimes the soft instructions (e.g. "prefer to do X", "do X if appropriate") works better. The assertive instructions are rigid, and AI tend to strictly follow it even in case it's inappropriate.
+
 ### AI is good at finding edge cases
 
 AI is good (probably superhuman) at finding edge cases. It's good for finding bugs. But not good when writing code. Often there are some very low-stake edge cases that don't worth to be handled. Handling them hurts maintainability.
